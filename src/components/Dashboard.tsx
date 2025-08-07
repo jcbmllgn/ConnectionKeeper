@@ -17,6 +17,8 @@ interface Metric {
 }
 
 export default function Dashboard() {
+  const [countdown, setCountdown] = useState<string>("Loading...");
+
   const { data: currentStatus, isLoading } = useQuery({
     queryKey: ["currentStatus"],
     queryFn: async () => {
@@ -33,6 +35,40 @@ export default function Dashboard() {
     refetchInterval: 30000, // Refresh every 30 seconds
   });
 
+  const { data: nextSpeedTest } = useQuery({
+    queryKey: ["nextSpeedTest"],
+    queryFn: async () => {
+      return await invoke<string>("get_next_speed_test_time");
+    },
+    refetchInterval: 1000, // Refresh every second for countdown
+  });
+
+  // Update countdown every second
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (nextSpeedTest) {
+        const now = new Date();
+        const nextTest = new Date(nextSpeedTest);
+        const diff = nextTest.getTime() - now.getTime();
+        
+        if (diff <= 0) {
+          setCountdown("Running soon...");
+        } else {
+          const minutes = Math.floor(diff / (1000 * 60));
+          const seconds = Math.floor((diff % (1000 * 60)) / 1000);
+          
+          if (minutes === 0) {
+            setCountdown(`${seconds}s`);
+          } else {
+            setCountdown(`${minutes}m ${seconds}s`);
+          }
+        }
+      }
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [nextSpeedTest]);
+
   const handleSpeedTest = async () => {
     try {
       const result = await invoke<[number, number]>("trigger_speed_test");
@@ -41,6 +77,17 @@ export default function Dashboard() {
       console.error("Speed test failed:", error);
     }
   };
+
+  const getLatestDownload = () => {
+    const speedMetric = recentMetrics?.find(m => m.download_mbps !== null && m.download_mbps !== undefined);
+    return speedMetric ? `${speedMetric.download_mbps!.toFixed(1)} Mbps` : "N/A";
+  };
+
+  const getLatestUpload = () => {
+    const speedMetric = recentMetrics?.find(m => m.upload_mbps !== null && m.upload_mbps !== undefined);
+    return speedMetric ? `${speedMetric.upload_mbps!.toFixed(1)} Mbps` : "N/A";
+  };
+
 
   if (isLoading) {
     return (
@@ -74,26 +121,29 @@ export default function Dashboard() {
         
         <StatusCard
           title="Download"
-          value={currentStatus?.download_mbps ? `${currentStatus.download_mbps.toFixed(1)} Mbps` : "N/A"}
+          value={getLatestDownload()}
           icon={<Download className="text-purple-500" />}
           color="purple"
         />
         
         <StatusCard
           title="Upload"
-          value={currentStatus?.upload_mbps ? `${currentStatus.upload_mbps.toFixed(1)} Mbps` : "N/A"}
+          value={getLatestUpload()}
           icon={<Upload className="text-orange-500" />}
           color="orange"
         />
       </div>
 
-      <div className="mb-4">
+      <div className="mb-6 flex items-center gap-4">
         <button
           onClick={handleSpeedTest}
           className="px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
         >
           Run Speed Test
         </button>
+        <div className="text-gray-400">
+          Next automatic test: <span className="text-white font-mono">{countdown}</span>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

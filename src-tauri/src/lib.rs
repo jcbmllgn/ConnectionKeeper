@@ -17,6 +17,7 @@ pub struct Metric {
 
 struct AppState {
     metrics: Arc<Mutex<Vec<Metric>>>,
+    next_speed_test: Arc<Mutex<DateTime<Utc>>>,
 }
 
 #[tauri::command]
@@ -45,6 +46,66 @@ async fn get_current_status(state: State<'_, AppState>) -> Result<Metric, String
 async fn trigger_speed_test() -> Result<(f64, f64), String> {
     // Mock speed test for now
     Ok((75.5, 12.3))
+}
+
+#[tauri::command]
+async fn get_next_speed_test_time(state: State<'_, AppState>) -> Result<DateTime<Utc>, String> {
+    let next_test = state.next_speed_test.lock().await;
+    Ok(*next_test)
+}
+
+async fn run_speed_test_monitor(
+    metrics: Arc<Mutex<Vec<Metric>>>, 
+    next_speed_test: Arc<Mutex<DateTime<Utc>>>
+) {
+    // Run initial speed test on startup
+    println!("Running initial speed test...");
+    let (download, upload) = (75.5, 12.3); // Mock for now
+    
+    let speed_metric = Metric {
+        id: None,
+        timestamp: Utc::now(),
+        ping_ms: None,
+        download_mbps: Some(download),
+        upload_mbps: Some(upload),
+        packet_loss: None,
+        is_online: true,
+    };
+    
+    let mut metrics_lock = metrics.lock().await;
+    metrics_lock.push(speed_metric);
+    drop(metrics_lock);
+    
+    // Set next test time (30 minutes from now)
+    let mut next_test = next_speed_test.lock().await;
+    *next_test = Utc::now() + chrono::Duration::minutes(30);
+    drop(next_test);
+    
+    loop {
+        tokio::time::sleep(tokio::time::Duration::from_secs(1800)).await; // 30 minutes
+        
+        println!("Running scheduled speed test...");
+        let (download, upload) = (75.5, 12.3); // Mock for now
+        
+        let speed_metric = Metric {
+            id: None,
+            timestamp: Utc::now(),
+            ping_ms: None,
+            download_mbps: Some(download),
+            upload_mbps: Some(upload),
+            packet_loss: None,
+            is_online: true,
+        };
+        
+        let mut metrics_lock = metrics.lock().await;
+        metrics_lock.push(speed_metric);
+        drop(metrics_lock);
+        
+        // Update next test time
+        let mut next_test = next_speed_test.lock().await;
+        *next_test = Utc::now() + chrono::Duration::minutes(30);
+        drop(next_test);
+    }
 }
 
 async fn run_ping_monitor(metrics: Arc<Mutex<Vec<Metric>>>) {
@@ -79,20 +140,33 @@ async fn run_ping_monitor(metrics: Arc<Mutex<Vec<Metric>>>) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let metrics = Arc::new(Mutex::new(Vec::new()));
+    let next_speed_test = Arc::new(Mutex::new(Utc::now()));
+    
     let metrics_clone = metrics.clone();
+    let next_speed_test_clone = next_speed_test.clone();
+    let metrics_clone2 = metrics.clone();
     
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .manage(AppState { metrics })
+        .manage(AppState { 
+            metrics, 
+            next_speed_test 
+        })
         .invoke_handler(tauri::generate_handler![
             get_recent_metrics,
             get_current_status,
-            trigger_speed_test
+            trigger_speed_test,
+            get_next_speed_test_time
         ])
         .setup(move |_app| {
-            // Start background monitoring task
+            // Start ping monitoring task
             tauri::async_runtime::spawn(async move {
                 run_ping_monitor(metrics_clone).await;
+            });
+            
+            // Start speed test monitoring task
+            tauri::async_runtime::spawn(async move {
+                run_speed_test_monitor(metrics_clone2, next_speed_test_clone).await;
             });
             
             Ok(())
