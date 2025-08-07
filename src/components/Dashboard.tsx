@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import SpeedChart from "./SpeedChart";
 import LatencyChart from "./LatencyChart";
 import StatusCard from "./StatusCard";
-import { Wifi, WifiOff, Download, Upload, Activity } from "lucide-react";
+import { Wifi, WifiOff, Download, Upload, Activity, Clock } from "lucide-react";
 
 interface Metric {
   id?: number;
@@ -16,8 +16,24 @@ interface Metric {
   is_online: boolean;
 }
 
+interface UptimeStats {
+  uptime_percentage: number;
+  total_checks: number;
+  successful_checks: number;
+  failed_checks: number;
+}
+
+const TIME_RANGES = [
+  { label: "Last Hour", hours: 1 },
+  { label: "Last 24 Hours", hours: 24 },
+  { label: "Last 7 Days", hours: 168 },
+  { label: "Last 30 Days", hours: 720 },
+];
+
 export default function Dashboard() {
   const [countdown, setCountdown] = useState<string>("Loading...");
+  const [selectedTimeRange, setSelectedTimeRange] = useState(24); // Default to 24 hours
+  const [isRunningSpeedTest, setIsRunningSpeedTest] = useState(false);
 
   const { data: currentStatus, isLoading } = useQuery({
     queryKey: ["currentStatus"],
@@ -28,9 +44,9 @@ export default function Dashboard() {
   });
 
   const { data: recentMetrics } = useQuery({
-    queryKey: ["recentMetrics"],
+    queryKey: ["recentMetrics", selectedTimeRange],
     queryFn: async () => {
-      return await invoke<Metric[]>("get_recent_metrics", { hours: 24 });
+      return await invoke<Metric[]>("get_recent_metrics", { hours: selectedTimeRange });
     },
     refetchInterval: 30000, // Refresh every 30 seconds
   });
@@ -41,6 +57,14 @@ export default function Dashboard() {
       return await invoke<string>("get_next_speed_test_time");
     },
     refetchInterval: 1000, // Refresh every second for countdown
+  });
+
+  const { data: uptimeStats } = useQuery({
+    queryKey: ["uptimeStats", selectedTimeRange],
+    queryFn: async () => {
+      return await invoke<UptimeStats>("get_uptime_stats", { hours: selectedTimeRange });
+    },
+    refetchInterval: 30000, // Refresh every 30 seconds
   });
 
   // Update countdown every second
@@ -70,11 +94,16 @@ export default function Dashboard() {
   }, [nextSpeedTest]);
 
   const handleSpeedTest = async () => {
+    setIsRunningSpeedTest(true);
     try {
       const result = await invoke<[number, number]>("trigger_speed_test");
       console.log("Speed test result:", result);
+      // Simulate test duration (since our backend returns immediately)
+      await new Promise(resolve => setTimeout(resolve, 3000)); // 3 second delay
     } catch (error) {
       console.error("Speed test failed:", error);
+    } finally {
+      setIsRunningSpeedTest(false);
     }
   };
 
@@ -104,12 +133,34 @@ export default function Dashboard() {
         <p className="text-gray-400">Monitor your internet connection performance</p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+      <div className="mb-4 flex items-center justify-between">
+        <h2 className="text-lg font-semibold">Time Range</h2>
+        <select
+          value={selectedTimeRange}
+          onChange={(e) => setSelectedTimeRange(Number(e.target.value))}
+          className="px-3 py-2 bg-gray-800 border border-gray-600 rounded-lg text-white"
+        >
+          {TIME_RANGES.map((range) => (
+            <option key={range.hours} value={range.hours}>
+              {range.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 mb-8">
         <StatusCard
           title="Status"
           value={currentStatus?.is_online ? "Online" : "Offline"}
           icon={currentStatus?.is_online ? <Wifi className="text-green-500" /> : <WifiOff className="text-red-500" />}
           color={currentStatus?.is_online ? "green" : "red"}
+        />
+        
+        <StatusCard
+          title="Uptime"
+          value={uptimeStats ? `${uptimeStats.uptime_percentage.toFixed(1)}%` : "N/A"}
+          icon={<Clock className="text-emerald-500" />}
+          color="emerald"
         />
         
         <StatusCard
@@ -137,13 +188,26 @@ export default function Dashboard() {
       <div className="mb-6 flex items-center gap-4">
         <button
           onClick={handleSpeedTest}
-          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
+          disabled={isRunningSpeedTest}
+          className={`px-4 py-2 rounded-lg transition-colors ${
+            isRunningSpeedTest
+              ? "bg-orange-600 cursor-not-allowed"
+              : "bg-blue-600 hover:bg-blue-700"
+          }`}
         >
-          Run Speed Test
+          {isRunningSpeedTest ? "Running Speed Test..." : "Run Speed Test"}
         </button>
-        <div className="text-gray-400">
-          Next automatic test: <span className="text-white font-mono">{countdown}</span>
-        </div>
+        {!isRunningSpeedTest && (
+          <div className="text-gray-400">
+            Next automatic test: <span className="text-white font-mono">{countdown}</span>
+          </div>
+        )}
+        {isRunningSpeedTest && (
+          <div className="flex items-center gap-2 text-orange-400">
+            <div className="w-4 h-4 border-2 border-orange-400 border-t-transparent rounded-full animate-spin"></div>
+            <span>Testing connection speed...</span>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

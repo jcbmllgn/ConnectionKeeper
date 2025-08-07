@@ -1,5 +1,6 @@
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import { format } from "date-fns";
+import { useMemo } from "react";
 
 interface Metric {
   timestamp: string;
@@ -12,13 +13,15 @@ interface SpeedChartProps {
 }
 
 export default function SpeedChart({ data }: SpeedChartProps) {
-  const chartData = data
-    .filter(d => d.download_mbps || d.upload_mbps)
-    .map(d => ({
-      time: format(new Date(d.timestamp), "HH:mm"),
-      download: d.download_mbps,
-      upload: d.upload_mbps,
-    }));
+  const chartData = useMemo(() => {
+    return data
+      .filter(d => d.download_mbps || d.upload_mbps)
+      .map(d => ({
+        time: format(new Date(d.timestamp), "HH:mm"),
+        download: d.download_mbps,
+        upload: d.upload_mbps,
+      }));
+  }, [data]);
 
   return (
     <ResponsiveContainer width="100%" height={300}>

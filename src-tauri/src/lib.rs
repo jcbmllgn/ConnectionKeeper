@@ -43,15 +43,72 @@ async fn get_current_status(state: State<'_, AppState>) -> Result<Metric, String
 }
 
 #[tauri::command]
-async fn trigger_speed_test() -> Result<(f64, f64), String> {
+async fn trigger_speed_test(state: State<'_, AppState>) -> Result<(f64, f64), String> {
     // Mock speed test for now
-    Ok((75.5, 12.3))
+    let (download, upload) = (75.5, 12.3);
+    
+    // Store the result in metrics
+    let speed_metric = Metric {
+        id: None,
+        timestamp: Utc::now(),
+        ping_ms: None,
+        download_mbps: Some(download),
+        upload_mbps: Some(upload),
+        packet_loss: None,
+        is_online: true,
+    };
+    
+    let mut metrics_lock = state.metrics.lock().await;
+    metrics_lock.push(speed_metric);
+    
+    // Keep only last 1000 metrics in memory
+    if metrics_lock.len() > 1000 {
+        metrics_lock.drain(0..100);
+    }
+    
+    Ok((download, upload))
 }
 
 #[tauri::command]
 async fn get_next_speed_test_time(state: State<'_, AppState>) -> Result<DateTime<Utc>, String> {
     let next_test = state.next_speed_test.lock().await;
     Ok(*next_test)
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct UptimeStats {
+    pub uptime_percentage: f64,
+    pub total_checks: usize,
+    pub successful_checks: usize,
+    pub failed_checks: usize,
+}
+
+#[tauri::command]
+async fn get_uptime_stats(hours: i64, state: State<'_, AppState>) -> Result<UptimeStats, String> {
+    let metrics = state.metrics.lock().await;
+    let cutoff = Utc::now() - chrono::Duration::hours(hours);
+    
+    let ping_metrics: Vec<&Metric> = metrics
+        .iter()
+        .filter(|m| m.timestamp > cutoff && m.ping_ms.is_some())
+        .collect();
+    
+    let total_checks = ping_metrics.len();
+    let successful_checks = ping_metrics.iter().filter(|m| m.is_online).count();
+    let failed_checks = total_checks - successful_checks;
+    
+    let uptime_percentage = if total_checks > 0 {
+        (successful_checks as f64 / total_checks as f64) * 100.0
+    } else {
+        0.0
+    };
+    
+    Ok(UptimeStats {
+        uptime_percentage,
+        total_checks,
+        successful_checks,
+        failed_checks,
+    })
 }
 
 async fn run_speed_test_monitor(
@@ -156,7 +213,8 @@ pub fn run() {
             get_recent_metrics,
             get_current_status,
             trigger_speed_test,
-            get_next_speed_test_time
+            get_next_speed_test_time,
+            get_uptime_stats
         ])
         .setup(move |_app| {
             // Start ping monitoring task

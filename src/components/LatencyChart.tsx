@@ -1,5 +1,6 @@
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { format } from "date-fns";
+import { useMemo } from "react";
 
 interface Metric {
   timestamp: string;
@@ -11,12 +12,14 @@ interface LatencyChartProps {
 }
 
 export default function LatencyChart({ data }: LatencyChartProps) {
-  const chartData = data
-    .filter(d => d.ping_ms)
-    .map(d => ({
-      time: format(new Date(d.timestamp), "HH:mm"),
-      latency: d.ping_ms,
-    }));
+  const chartData = useMemo(() => {
+    return data
+      .filter(d => d.ping_ms)
+      .map(d => ({
+        time: format(new Date(d.timestamp), "HH:mm"),
+        latency: d.ping_ms,
+      }));
+  }, [data]);
 
   return (
     <ResponsiveContainer width="100%" height={300}>
