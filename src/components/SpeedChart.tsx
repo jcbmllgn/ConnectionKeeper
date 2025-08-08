@@ -32,6 +32,7 @@ export default function SpeedChart({ data }: SpeedChartProps) {
         <Tooltip 
           contentStyle={{ backgroundColor: "#1F2937", border: "none" }}
           labelStyle={{ color: "#9CA3AF" }}
+          formatter={(value: number) => value?.toFixed(1)}
         />
         <Legend />
         <Line 
@@ -40,6 +41,7 @@ export default function SpeedChart({ data }: SpeedChartProps) {
           stroke="#8B5CF6" 
           name="Download (Mbps)"
           strokeWidth={2}
+          isAnimationActive={false}
         />
         <Line 
           type="monotone" 
@@ -47,6 +49,7 @@ export default function SpeedChart({ data }: SpeedChartProps) {
           stroke="#F97316" 
           name="Upload (Mbps)"
           strokeWidth={2}
+          isAnimationActive={false}
         />
       </LineChart>
     </ResponsiveContainer>

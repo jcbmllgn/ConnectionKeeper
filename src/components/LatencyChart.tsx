@@ -30,6 +30,7 @@ export default function LatencyChart({ data }: LatencyChartProps) {
         <Tooltip 
           contentStyle={{ backgroundColor: "#1F2937", border: "none" }}
           labelStyle={{ color: "#9CA3AF" }}
+          formatter={(value: number) => value?.toFixed(1)}
         />
         <Line 
           type="monotone" 
@@ -37,6 +38,7 @@ export default function LatencyChart({ data }: LatencyChartProps) {
           stroke="#3B82F6" 
           name="Latency (ms)"
           strokeWidth={2}
+          isAnimationActive={false}
         />
       </LineChart>
     </ResponsiveContainer>

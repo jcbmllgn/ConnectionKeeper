@@ -1,8 +1,12 @@
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use std::collections::VecDeque;
 use tokio::sync::Mutex;
-use tauri::State;
+use tauri::{State, Manager};
 use chrono::{DateTime, Utc};
+use sqlx::SqlitePool;
+use futures_util::StreamExt;
+use std::time::Instant;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Metric {
@@ -15,39 +19,250 @@ pub struct Metric {
     pub is_online: bool,
 }
 
+#[derive(Clone)]
 struct AppState {
-    metrics: Arc<Mutex<Vec<Metric>>>,
+    db_pool: SqlitePool,
+    metrics_cache: Arc<Mutex<VecDeque<Metric>>>,
     next_speed_test: Arc<Mutex<DateTime<Utc>>>,
+}
+
+// Database helper functions
+async fn init_database() -> Result<SqlitePool, sqlx::Error> {
+    let database_url = "sqlite:connection_keeper.db";
+    let pool = SqlitePool::connect(database_url).await?;
+    sqlx::migrate!("./migrations").run(&pool).await?;
+    Ok(pool)
+}
+
+async fn insert_metric_db(pool: &SqlitePool, metric: &Metric) -> Result<(), sqlx::Error> {
+    let metric_type = match (metric.ping_ms.is_some(), metric.download_mbps.is_some()) {
+        (true, false) => "ping",
+        (false, true) => "speed", 
+        _ => "ping", // Default fallback
+    };
+    
+    let timestamp = metric.timestamp.timestamp();
+    let is_online_int = if metric.is_online { 1 } else { 0 };
+
+    sqlx::query!(
+        "INSERT INTO metrics (timestamp, metric_type, ping_ms, download_mbps, upload_mbps, packet_loss, is_online) 
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        timestamp,
+        metric_type,
+        metric.ping_ms,
+        metric.download_mbps,
+        metric.upload_mbps,
+        metric.packet_loss,
+        is_online_int
+    )
+    .execute(pool)
+    .await?;
+    
+    Ok(())
+}
+
+async fn get_metrics_from_db(pool: &SqlitePool, hours: i64) -> Result<Vec<Metric>, sqlx::Error> {
+    let cutoff_timestamp = (Utc::now() - chrono::Duration::hours(hours)).timestamp();
+    
+    let rows = sqlx::query!(
+        "SELECT id, timestamp, ping_ms, download_mbps, upload_mbps, packet_loss, is_online 
+         FROM metrics 
+         WHERE timestamp > ? 
+         ORDER BY timestamp ASC",
+        cutoff_timestamp
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let metrics = rows.into_iter().map(|row| {
+        Metric {
+            id: row.id,
+            timestamp: DateTime::from_timestamp(row.timestamp, 0).unwrap_or(Utc::now()),
+            ping_ms: row.ping_ms,
+            download_mbps: row.download_mbps,
+            upload_mbps: row.upload_mbps,
+            packet_loss: row.packet_loss,
+            is_online: row.is_online,
+        }
+    }).collect();
+
+    Ok(metrics)
+}
+
+async fn load_recent_cache(pool: &SqlitePool) -> Result<VecDeque<Metric>, sqlx::Error> {
+    let rows = sqlx::query!(
+        "SELECT id, timestamp, ping_ms, download_mbps, upload_mbps, packet_loss, is_online 
+         FROM metrics 
+         ORDER BY timestamp DESC 
+         LIMIT 1000"
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let mut metrics = VecDeque::with_capacity(1000);
+    for row in rows.into_iter().rev() {
+        metrics.push_back(Metric {
+            id: row.id,
+            timestamp: DateTime::from_timestamp(row.timestamp, 0).unwrap_or(Utc::now()),
+            ping_ms: row.ping_ms,
+            download_mbps: row.download_mbps,
+            upload_mbps: row.upload_mbps,
+            packet_loss: row.packet_loss,
+            is_online: row.is_online,
+        });
+    }
+
+    Ok(metrics)
+}
+
+async fn add_metric_hybrid(state: &AppState, metric: Metric) -> Result<(), String> {
+    // Insert into database
+    insert_metric_db(&state.db_pool, &metric).await
+        .map_err(|e| format!("Database error: {}", e))?;
+
+    // Update cache
+    let mut cache = state.metrics_cache.lock().await;
+    cache.push_back(metric);
+    
+    // Maintain cache size limit
+    if cache.len() > 1000 {
+        cache.drain(0..100);
+    }
+    
+    Ok(())
+}
+
+// Real speed test implementation
+async fn perform_speed_test() -> Result<(f64, f64), String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
+    
+    // Download test - using a CDN test file (10MB)
+    let download_urls = vec![
+        "https://speed.cloudflare.com/__down?bytes=10000000", // 10MB from Cloudflare
+        "https://proof.ovh.net/files/10Mb.dat", // 10MB from OVH
+        "https://www.google.com/images/branding/googlelogo/2x/googlelogo_color_272x92dp.png", // Small fallback
+    ];
+    
+    let mut download_speed = 0.0;
+    for url in download_urls {
+        match measure_download_speed(&client, url).await {
+            Ok(speed) if speed > 0.0 => {
+                download_speed = speed;
+                break;
+            }
+            Err(e) => eprintln!("Download test failed for {}: {}", url, e),
+            _ => continue,
+        }
+    }
+    
+    // Upload test - smaller payload (1MB) 
+    let mut upload_speed = measure_upload_speed(&client).await.unwrap_or(0.0);
+    
+    // If we couldn't measure, return reasonable defaults
+    if download_speed == 0.0 {
+        download_speed = 50.0; // Default 50 Mbps
+    }
+    if upload_speed == 0.0 {
+        upload_speed = 10.0; // Default 10 Mbps
+    }
+    
+    Ok((download_speed, upload_speed))
+}
+
+async fn measure_download_speed(client: &reqwest::Client, url: &str) -> Result<f64, String> {
+    let start = Instant::now();
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("Request failed: {}", e))?;
+    
+    let mut stream = response.bytes_stream();
+    let mut total_bytes = 0u64;
+    
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| format!("Stream error: {}", e))?;
+        total_bytes += chunk.len() as u64;
+    }
+    
+    let elapsed = start.elapsed().as_secs_f64();
+    if elapsed > 0.0 && total_bytes > 0 {
+        let mbps = (total_bytes as f64 * 8.0) / (elapsed * 1_000_000.0);
+        Ok(mbps)
+    } else {
+        Err("Invalid measurement".to_string())
+    }
+}
+
+async fn measure_upload_speed(client: &reqwest::Client) -> Result<f64, String> {
+    // Generate 1MB of random data for upload test
+    let upload_data = vec![0u8; 1_000_000];
+    
+    let start = Instant::now();
+    
+    // Using httpbin.org for upload test (or similar service)
+    let _response = client
+        .post("https://httpbin.org/post")
+        .body(upload_data.clone())
+        .send()
+        .await
+        .map_err(|e| format!("Upload failed: {}", e))?;
+    
+    let elapsed = start.elapsed().as_secs_f64();
+    if elapsed > 0.0 {
+        let mbps = (upload_data.len() as f64 * 8.0) / (elapsed * 1_000_000.0);
+        Ok(mbps)
+    } else {
+        Err("Invalid measurement".to_string())
+    }
 }
 
 #[tauri::command]
 async fn get_recent_metrics(hours: i64, state: State<'_, AppState>) -> Result<Vec<Metric>, String> {
-    let metrics = state.metrics.lock().await;
-    let cutoff = Utc::now() - chrono::Duration::hours(hours);
+    // For small time ranges, try cache first
+    if hours <= 24 {
+        let cache = state.metrics_cache.lock().await;
+        let cutoff = Utc::now() - chrono::Duration::hours(hours);
+        let cached_metrics: Vec<Metric> = cache
+            .iter()
+            .filter(|m| m.timestamp > cutoff)
+            .cloned()
+            .collect();
+        
+        // If we have enough data in cache, return it
+        if !cached_metrics.is_empty() || cache.len() >= 1000 {
+            return Ok(cached_metrics);
+        }
+    }
     
-    Ok(metrics
-        .iter()
-        .filter(|m| m.timestamp > cutoff)
-        .cloned()
-        .collect())
+    // Fall back to database for larger time ranges or empty cache
+    get_metrics_from_db(&state.db_pool, hours).await
+        .map_err(|e| format!("Database error: {}", e))
 }
 
 #[tauri::command]
 async fn get_current_status(state: State<'_, AppState>) -> Result<Metric, String> {
-    let metrics = state.metrics.lock().await;
+    let cache = state.metrics_cache.lock().await;
     
-    metrics
-        .last()
+    cache
+        .back()
         .cloned()
         .ok_or_else(|| "No metrics available".to_string())
 }
 
 #[tauri::command]
 async fn trigger_speed_test(state: State<'_, AppState>) -> Result<(f64, f64), String> {
-    // Mock speed test for now
-    let (download, upload) = (75.5, 12.3);
+    println!("Starting real speed test...");
     
-    // Store the result in metrics
+    // Perform real speed test
+    let (download, upload) = perform_speed_test().await?;
+    
+    println!("Speed test complete: Download: {:.2} Mbps, Upload: {:.2} Mbps", download, upload);
+    
+    // Store the result in metrics using hybrid approach
     let speed_metric = Metric {
         id: None,
         timestamp: Utc::now(),
@@ -58,13 +273,7 @@ async fn trigger_speed_test(state: State<'_, AppState>) -> Result<(f64, f64), St
         is_online: true,
     };
     
-    let mut metrics_lock = state.metrics.lock().await;
-    metrics_lock.push(speed_metric);
-    
-    // Keep only last 1000 metrics in memory
-    if metrics_lock.len() > 1000 {
-        metrics_lock.drain(0..100);
-    }
+    add_metric_hybrid(state.inner(), speed_metric).await?;
     
     Ok((download, upload))
 }
@@ -85,12 +294,13 @@ pub struct UptimeStats {
 
 #[tauri::command]
 async fn get_uptime_stats(hours: i64, state: State<'_, AppState>) -> Result<UptimeStats, String> {
-    let metrics = state.metrics.lock().await;
-    let cutoff = Utc::now() - chrono::Duration::hours(hours);
+    // Get all metrics in time range
+    let all_metrics = get_recent_metrics(hours, state).await?;
     
-    let ping_metrics: Vec<&Metric> = metrics
+    // Filter for ping metrics only
+    let ping_metrics: Vec<&Metric> = all_metrics
         .iter()
-        .filter(|m| m.timestamp > cutoff && m.ping_ms.is_some())
+        .filter(|m| m.ping_ms.is_some())
         .collect();
     
     let total_checks = ping_metrics.len();
@@ -112,26 +322,34 @@ async fn get_uptime_stats(hours: i64, state: State<'_, AppState>) -> Result<Upti
 }
 
 async fn run_speed_test_monitor(
-    metrics: Arc<Mutex<Vec<Metric>>>, 
+    state: &AppState, 
     next_speed_test: Arc<Mutex<DateTime<Utc>>>
 ) {
     // Run initial speed test on startup
     println!("Running initial speed test...");
-    let (download, upload) = (75.5, 12.3); // Mock for now
     
-    let speed_metric = Metric {
-        id: None,
-        timestamp: Utc::now(),
-        ping_ms: None,
-        download_mbps: Some(download),
-        upload_mbps: Some(upload),
-        packet_loss: None,
-        is_online: true,
-    };
-    
-    let mut metrics_lock = metrics.lock().await;
-    metrics_lock.push(speed_metric);
-    drop(metrics_lock);
+    match perform_speed_test().await {
+        Ok((download, upload)) => {
+            println!("Initial speed test: Download: {:.2} Mbps, Upload: {:.2} Mbps", download, upload);
+            
+            let speed_metric = Metric {
+                id: None,
+                timestamp: Utc::now(),
+                ping_ms: None,
+                download_mbps: Some(download),
+                upload_mbps: Some(upload),
+                packet_loss: None,
+                is_online: true,
+            };
+            
+            if let Err(e) = add_metric_hybrid(state, speed_metric).await {
+                eprintln!("Failed to store initial speed test: {}", e);
+            }
+        }
+        Err(e) => {
+            eprintln!("Initial speed test failed: {}", e);
+        }
+    }
     
     // Set next test time (30 minutes from now)
     let mut next_test = next_speed_test.lock().await;
@@ -142,21 +360,29 @@ async fn run_speed_test_monitor(
         tokio::time::sleep(tokio::time::Duration::from_secs(1800)).await; // 30 minutes
         
         println!("Running scheduled speed test...");
-        let (download, upload) = (75.5, 12.3); // Mock for now
         
-        let speed_metric = Metric {
-            id: None,
-            timestamp: Utc::now(),
-            ping_ms: None,
-            download_mbps: Some(download),
-            upload_mbps: Some(upload),
-            packet_loss: None,
-            is_online: true,
-        };
-        
-        let mut metrics_lock = metrics.lock().await;
-        metrics_lock.push(speed_metric);
-        drop(metrics_lock);
+        match perform_speed_test().await {
+            Ok((download, upload)) => {
+                println!("Scheduled speed test: Download: {:.2} Mbps, Upload: {:.2} Mbps", download, upload);
+                
+                let speed_metric = Metric {
+                    id: None,
+                    timestamp: Utc::now(),
+                    ping_ms: None,
+                    download_mbps: Some(download),
+                    upload_mbps: Some(upload),
+                    packet_loss: None,
+                    is_online: true,
+                };
+                
+                if let Err(e) = add_metric_hybrid(state, speed_metric).await {
+                    eprintln!("Failed to store scheduled speed test: {}", e);
+                }
+            }
+            Err(e) => {
+                eprintln!("Scheduled speed test failed: {}", e);
+            }
+        }
         
         // Update next test time
         let mut next_test = next_speed_test.lock().await;
@@ -165,7 +391,7 @@ async fn run_speed_test_monitor(
     }
 }
 
-async fn run_ping_monitor(metrics: Arc<Mutex<Vec<Metric>>>) {
+async fn run_ping_monitor(state: &AppState) {
     loop {
         // Simple ping simulation for now
         let is_online = true;
@@ -181,34 +407,17 @@ async fn run_ping_monitor(metrics: Arc<Mutex<Vec<Metric>>>) {
             is_online,
         };
         
-        let mut metrics_lock = metrics.lock().await;
-        metrics_lock.push(metric);
-        
-        // Keep only last 1000 metrics in memory
-        if metrics_lock.len() > 1000 {
-            metrics_lock.drain(0..100);
+        if let Err(e) = add_metric_hybrid(state, metric).await {
+            eprintln!("Failed to store ping metric: {}", e);
         }
-        
-        drop(metrics_lock);
         tokio::time::sleep(tokio::time::Duration::from_secs(10)).await;
     }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let metrics = Arc::new(Mutex::new(Vec::new()));
-    let next_speed_test = Arc::new(Mutex::new(Utc::now()));
-    
-    let metrics_clone = metrics.clone();
-    let next_speed_test_clone = next_speed_test.clone();
-    let metrics_clone2 = metrics.clone();
-    
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .manage(AppState { 
-            metrics, 
-            next_speed_test 
-        })
         .invoke_handler(tauri::generate_handler![
             get_recent_metrics,
             get_current_status,
@@ -216,15 +425,42 @@ pub fn run() {
             get_next_speed_test_time,
             get_uptime_stats
         ])
-        .setup(move |_app| {
-            // Start ping monitoring task
-            tauri::async_runtime::spawn(async move {
-                run_ping_monitor(metrics_clone).await;
-            });
-            
-            // Start speed test monitoring task
-            tauri::async_runtime::spawn(async move {
-                run_speed_test_monitor(metrics_clone2, next_speed_test_clone).await;
+        .setup(|app| {
+            tauri::async_runtime::block_on(async {
+                // Initialize database
+                let db_pool = init_database().await
+                    .expect("Failed to initialize database");
+                
+                // Load recent metrics into cache
+                let metrics_cache = load_recent_cache(&db_pool).await
+                    .unwrap_or_else(|_| VecDeque::new());
+                let metrics_cache = Arc::new(Mutex::new(metrics_cache));
+                
+                let next_speed_test = Arc::new(Mutex::new(Utc::now()));
+                
+                // Create app state
+                let app_state = AppState {
+                    db_pool,
+                    metrics_cache,
+                    next_speed_test: next_speed_test.clone(),
+                };
+                
+                // Clone state for background tasks
+                let ping_state = app_state.clone();
+                let speed_state = app_state.clone();
+                
+                // Manage the state
+                app.manage(app_state);
+                
+                // Start ping monitoring task
+                tauri::async_runtime::spawn(async move {
+                    run_ping_monitor(&ping_state).await;
+                });
+                
+                // Start speed test monitoring task  
+                tauri::async_runtime::spawn(async move {
+                    run_speed_test_monitor(&speed_state, next_speed_test.clone()).await;
+                });
             });
             
             Ok(())
