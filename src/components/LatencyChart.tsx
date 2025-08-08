@@ -13,10 +13,10 @@ interface LatencyChartProps {
 }
 
 export default function LatencyChart({ data }: LatencyChartProps) {
-  const { chartData, maxTicks } = useMemo(() => {
+  const { chartData } = useMemo(() => {
     const filteredData = data.filter(d => d.ping_ms);
     
-    if (filteredData.length === 0) return { chartData: [], maxTicks: 8 };
+    if (filteredData.length === 0) return { chartData: [] };
     
     // Calculate time range to determine sampling rate
     const firstTimestamp = new Date(filteredData[0].timestamp);
@@ -26,28 +26,22 @@ export default function LatencyChart({ data }: LatencyChartProps) {
     // Intelligent sampling based on time range
     let samplingRate = 1;
     let timeFormat = "HH:mm";
-    let maxTicks = 8;
     
     if (hoursRange <= 1) {
       samplingRate = 1; // Show all data for 1 hour
       timeFormat = "HH:mm";
-      maxTicks = 6;
     } else if (hoursRange <= 6) {
       samplingRate = 2; // Every 2nd point for 6 hours
       timeFormat = "HH:mm";
-      maxTicks = 6;
     } else if (hoursRange <= 24) {
       samplingRate = 5; // Every 5th point for 24 hours
       timeFormat = "HH:mm";
-      maxTicks = 8;
     } else if (hoursRange <= 168) {
       samplingRate = 30; // Every 30th point for 7 days
       timeFormat = "MMM dd";
-      maxTicks = 7;
     } else {
       samplingRate = 120; // Every 120th point for 30+ days
       timeFormat = "MMM dd";
-      maxTicks = 10;
     }
     
     const processedData = filteredData
@@ -59,12 +53,12 @@ export default function LatencyChart({ data }: LatencyChartProps) {
       }))
       .filter(d => d.latency > 0 && d.latency < 10000); // Filter out invalid values
     
-    return { chartData: processedData, maxTicks };
+    return { chartData: processedData };
   }, [data]);
 
   return (
     <ResponsiveContainer width="100%" height={300}>
-      <LineChart data={chartData} isAnimationActive={false}>
+      <LineChart data={chartData}>
         <CartesianGrid strokeDasharray="3 3" stroke="#000000" />
         <XAxis 
           dataKey="time" 
@@ -72,13 +66,11 @@ export default function LatencyChart({ data }: LatencyChartProps) {
           tick={{ fontSize: 12, fontFamily: 'SF Mono, Monaco, Menlo, Consolas, monospace' }}
           interval="preserveStartEnd"
           minTickGap={30}
-          animationDuration={0}
         />
         <YAxis 
           stroke="#000000" 
           tick={{ fontSize: 12, fontFamily: 'SF Mono, Monaco, Menlo, Consolas, monospace' }}
           domain={[0, 'auto']}
-          animationDuration={0}
           tickFormatter={(value) => `${value.toFixed(0)} ms`}
           label={{ value: 'Latency (ms)', angle: -90, position: 'insideLeft', style: { fontFamily: 'SF Mono, Monaco, Menlo, Consolas, monospace' } }}
         />
@@ -108,7 +100,6 @@ export default function LatencyChart({ data }: LatencyChartProps) {
           name="Latency (ms)"
           strokeWidth={2}
           dot={false}
-          isAnimationActive={false}
         />
       </LineChart>
     </ResponsiveContainer>

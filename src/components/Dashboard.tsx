@@ -5,7 +5,7 @@ import SpeedChart from "./SpeedChart";
 import LatencyChart from "./LatencyChart";
 import StatusCard from "./StatusCard";
 import { Wifi, WifiOff, Download, Upload, Activity, Clock } from "lucide-react";
-import { METRIC_COLORS, getStatusColor } from "../utils/colors";
+import { METRIC_COLORS } from "../utils/colors";
 
 interface Metric {
   id?: number;

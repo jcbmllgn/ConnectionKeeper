@@ -42,7 +42,6 @@ fn get_current_wifi_network() -> Option<String> {
             if output.status.success() {
                 let network = String::from_utf8_lossy(&output.stdout).trim().to_string();
                 if !network.is_empty() && !network.contains("Network Type") {
-                    println!("Detected WiFi network: {}", network);
                     return Some(network);
                 }
             }
