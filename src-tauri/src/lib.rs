@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 use sqlx::SqlitePool;
 use futures_util::StreamExt;
 use std::time::Instant;
+use std::process::Command;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Metric {
@@ -17,6 +18,7 @@ pub struct Metric {
     pub upload_mbps: Option<f64>,
     pub packet_loss: Option<f64>,
     pub is_online: bool,
+    pub network_name: Option<String>,
 }
 
 #[derive(Clone)]
@@ -24,6 +26,77 @@ struct AppState {
     db_pool: SqlitePool,
     metrics_cache: Arc<Mutex<VecDeque<Metric>>>,
     next_speed_test: Arc<Mutex<DateTime<Utc>>>,
+}
+
+// WiFi network detection
+fn get_current_wifi_network() -> Option<String> {
+    // On macOS, we can use the airport utility or networksetup
+    #[cfg(target_os = "macos")]
+    {
+        // Try airport utility first (more reliable)
+        if let Ok(output) = Command::new("sh")
+            .arg("-c")
+            .arg("/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport -I | grep ' SSID:' | cut -d':' -f2 | tr -d ' '")
+            .output() 
+        {
+            if output.status.success() {
+                let ssid = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if !ssid.is_empty() && ssid != "SSID:" {
+                    return Some(ssid);
+                }
+            }
+        }
+        
+        // Fallback to networksetup
+        if let Ok(output) = Command::new("networksetup")
+            .arg("-getairportnetwork")
+            .arg("en0") // Primary WiFi interface
+            .output()
+        {
+            if output.status.success() {
+                let output_str = String::from_utf8_lossy(&output.stdout);
+                if let Some(network) = output_str.strip_prefix("Current Wi-Fi Network: ") {
+                    let network = network.trim().to_string();
+                    if !network.is_empty() && !network.contains("not connected") {
+                        return Some(network);
+                    }
+                }
+            }
+        }
+    }
+    
+    // Fallback for Linux/Windows or if macOS commands fail
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(output) = Command::new("iwgetid")
+            .arg("-r") // Raw SSID only
+            .output()
+        {
+            if output.status.success() {
+                let ssid = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if !ssid.is_empty() {
+                    return Some(ssid);
+                }
+            }
+        }
+    }
+    
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(output) = Command::new("netsh")
+            .args(&["wlan", "show", "profiles"])
+            .output()
+        {
+            if output.status.success() {
+                let output_str = String::from_utf8_lossy(&output.stdout);
+                // This is a simplified approach - would need more parsing for Windows
+                // For now, return a placeholder
+                return Some("Windows-WiFi".to_string());
+            }
+        }
+    }
+    
+    None
 }
 
 // Database helper functions
@@ -45,15 +118,16 @@ async fn insert_metric_db(pool: &SqlitePool, metric: &Metric) -> Result<(), sqlx
     let is_online_int = if metric.is_online { 1 } else { 0 };
 
     sqlx::query!(
-        "INSERT INTO metrics (timestamp, metric_type, ping_ms, download_mbps, upload_mbps, packet_loss, is_online) 
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO metrics (timestamp, metric_type, ping_ms, download_mbps, upload_mbps, packet_loss, is_online, network_name) 
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         timestamp,
         metric_type,
         metric.ping_ms,
         metric.download_mbps,
         metric.upload_mbps,
         metric.packet_loss,
-        is_online_int
+        is_online_int,
+        metric.network_name
     )
     .execute(pool)
     .await?;
@@ -61,15 +135,16 @@ async fn insert_metric_db(pool: &SqlitePool, metric: &Metric) -> Result<(), sqlx
     Ok(())
 }
 
-async fn get_metrics_from_db(pool: &SqlitePool, hours: i64) -> Result<Vec<Metric>, sqlx::Error> {
+async fn get_metrics_from_db(pool: &SqlitePool, hours: i64, network_name: &str) -> Result<Vec<Metric>, sqlx::Error> {
     let cutoff_timestamp = (Utc::now() - chrono::Duration::hours(hours)).timestamp();
     
     let rows = sqlx::query!(
-        "SELECT id, timestamp, ping_ms, download_mbps, upload_mbps, packet_loss, is_online 
+        "SELECT id, timestamp, ping_ms, download_mbps, upload_mbps, packet_loss, is_online, network_name 
          FROM metrics 
-         WHERE timestamp > ? 
+         WHERE timestamp > ? AND network_name = ? 
          ORDER BY timestamp ASC",
-        cutoff_timestamp
+        cutoff_timestamp,
+        network_name
     )
     .fetch_all(pool)
     .await?;
@@ -83,23 +158,25 @@ async fn get_metrics_from_db(pool: &SqlitePool, hours: i64) -> Result<Vec<Metric
             upload_mbps: row.upload_mbps,
             packet_loss: row.packet_loss,
             is_online: row.is_online,
+            network_name: row.network_name,
         }
     }).collect();
 
     Ok(metrics)
 }
 
-async fn get_metrics_by_range(pool: &SqlitePool, start: DateTime<Utc>, end: DateTime<Utc>) -> Result<Vec<Metric>, sqlx::Error> {
+async fn get_metrics_by_range(pool: &SqlitePool, start: DateTime<Utc>, end: DateTime<Utc>, network_name: &str) -> Result<Vec<Metric>, sqlx::Error> {
     let start_timestamp = start.timestamp();
     let end_timestamp = end.timestamp();
     
     let rows = sqlx::query!(
-        "SELECT id, timestamp, ping_ms, download_mbps, upload_mbps, packet_loss, is_online 
+        "SELECT id, timestamp, ping_ms, download_mbps, upload_mbps, packet_loss, is_online, network_name 
          FROM metrics 
-         WHERE timestamp >= ? AND timestamp <= ? 
+         WHERE timestamp >= ? AND timestamp <= ? AND network_name = ?
          ORDER BY timestamp ASC",
         start_timestamp,
-        end_timestamp
+        end_timestamp,
+        network_name
     )
     .fetch_all(pool)
     .await?;
@@ -113,6 +190,7 @@ async fn get_metrics_by_range(pool: &SqlitePool, start: DateTime<Utc>, end: Date
             upload_mbps: row.upload_mbps,
             packet_loss: row.packet_loss,
             is_online: row.is_online,
+            network_name: row.network_name,
         }
     }).collect();
 
@@ -121,7 +199,7 @@ async fn get_metrics_by_range(pool: &SqlitePool, start: DateTime<Utc>, end: Date
 
 async fn load_recent_cache(pool: &SqlitePool) -> Result<VecDeque<Metric>, sqlx::Error> {
     let rows = sqlx::query!(
-        "SELECT id, timestamp, ping_ms, download_mbps, upload_mbps, packet_loss, is_online 
+        "SELECT id, timestamp, ping_ms, download_mbps, upload_mbps, packet_loss, is_online, network_name 
          FROM metrics 
          ORDER BY timestamp DESC 
          LIMIT 1000"
@@ -139,6 +217,7 @@ async fn load_recent_cache(pool: &SqlitePool) -> Result<VecDeque<Metric>, sqlx::
             upload_mbps: row.upload_mbps,
             packet_loss: row.packet_loss,
             is_online: row.is_online,
+            network_name: row.network_name,
         });
     }
 
@@ -251,14 +330,27 @@ async fn measure_upload_speed(client: &reqwest::Client) -> Result<f64, String> {
 }
 
 #[tauri::command]
+async fn get_current_wifi_network_name() -> Result<String, String> {
+    get_current_wifi_network()
+        .ok_or_else(|| "Unable to detect WiFi network".to_string())
+}
+
+#[tauri::command]
 async fn get_recent_metrics(hours: i64, state: State<'_, AppState>) -> Result<Vec<Metric>, String> {
+    // Get current network name
+    let current_network = get_current_wifi_network()
+        .unwrap_or_else(|| "Unknown".to_string());
+    
     // For small time ranges, try cache first
     if hours <= 24 {
         let cache = state.metrics_cache.lock().await;
         let cutoff = Utc::now() - chrono::Duration::hours(hours);
         let cached_metrics: Vec<Metric> = cache
             .iter()
-            .filter(|m| m.timestamp > cutoff)
+            .filter(|m| {
+                m.timestamp > cutoff && 
+                m.network_name.as_ref().map_or(false, |n| n == &current_network)
+            })
             .cloned()
             .collect();
         
@@ -269,7 +361,7 @@ async fn get_recent_metrics(hours: i64, state: State<'_, AppState>) -> Result<Ve
     }
     
     // Fall back to database for larger time ranges or empty cache
-    get_metrics_from_db(&state.db_pool, hours).await
+    get_metrics_from_db(&state.db_pool, hours, &current_network).await
         .map_err(|e| format!("Database error: {}", e))
 }
 
@@ -279,6 +371,10 @@ async fn get_metrics_by_date_range(
     end_iso: String,
     state: State<'_, AppState>
 ) -> Result<Vec<Metric>, String> {
+    // Get current network name
+    let current_network = get_current_wifi_network()
+        .unwrap_or_else(|| "Unknown".to_string());
+    
     // Parse ISO strings to DateTime<Utc>
     let start = DateTime::parse_from_rfc3339(&start_iso)
         .map_err(|e| format!("Invalid start date format: {}", e))?
@@ -304,7 +400,10 @@ async fn get_metrics_by_date_range(
         let cache = state.metrics_cache.lock().await;
         let cached_metrics: Vec<Metric> = cache
             .iter()
-            .filter(|m| m.timestamp >= start && m.timestamp <= end)
+            .filter(|m| {
+                m.timestamp >= start && m.timestamp <= end &&
+                m.network_name.as_ref().map_or(false, |n| n == &current_network)
+            })
             .cloned()
             .collect();
         
@@ -315,7 +414,7 @@ async fn get_metrics_by_date_range(
     }
     
     // Fall back to database
-    get_metrics_by_range(&state.db_pool, start, end).await
+    get_metrics_by_range(&state.db_pool, start, end, &current_network).await
         .map_err(|e| format!("Database error: {}", e))
 }
 
@@ -347,6 +446,7 @@ async fn trigger_speed_test(state: State<'_, AppState>) -> Result<(f64, f64), St
         upload_mbps: Some(upload),
         packet_loss: None,
         is_online: true,
+        network_name: get_current_wifi_network(),
     };
     
     add_metric_hybrid(state.inner(), speed_metric).await?;
@@ -449,6 +549,7 @@ async fn run_speed_test_monitor(
                 upload_mbps: Some(upload),
                 packet_loss: None,
                 is_online: true,
+                network_name: get_current_wifi_network(),
             };
             
             if let Err(e) = add_metric_hybrid(state, speed_metric).await {
@@ -482,6 +583,7 @@ async fn run_speed_test_monitor(
                     upload_mbps: Some(upload),
                     packet_loss: None,
                     is_online: true,
+                    network_name: get_current_wifi_network(),
                 };
                 
                 if let Err(e) = add_metric_hybrid(state, speed_metric).await {
@@ -514,6 +616,7 @@ async fn run_ping_monitor(state: &AppState) {
             upload_mbps: None,
             packet_loss: None,
             is_online,
+            network_name: get_current_wifi_network(),
         };
         
         if let Err(e) = add_metric_hybrid(state, metric).await {
@@ -534,7 +637,8 @@ pub fn run() {
             get_next_speed_test_time,
             get_uptime_stats,
             get_metrics_by_date_range,
-            get_uptime_stats_by_range
+            get_uptime_stats_by_range,
+            get_current_wifi_network_name
         ])
         .setup(|app| {
             tauri::async_runtime::block_on(async {

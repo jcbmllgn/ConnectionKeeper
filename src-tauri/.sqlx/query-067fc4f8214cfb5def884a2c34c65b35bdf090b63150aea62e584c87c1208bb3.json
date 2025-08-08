@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO metrics (timestamp, metric_type, ping_ms, download_mbps, upload_mbps, packet_loss, is_online, network_name) \n         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "067fc4f8214cfb5def884a2c34c65b35bdf090b63150aea62e584c87c1208bb3"
+}

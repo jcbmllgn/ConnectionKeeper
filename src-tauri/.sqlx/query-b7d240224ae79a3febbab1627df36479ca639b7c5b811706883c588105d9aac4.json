@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, timestamp, ping_ms, download_mbps, upload_mbps, packet_loss, is_online \n         FROM metrics \n         WHERE timestamp > ? \n         ORDER BY timestamp ASC",
+  "query": "SELECT id, timestamp, ping_ms, download_mbps, upload_mbps, packet_loss, is_online, network_name \n         FROM metrics \n         WHERE timestamp > ? AND network_name = ? \n         ORDER BY timestamp ASC",
   "describe": {
     "columns": [
       {
@@ -37,10 +37,15 @@
         "name": "is_online",
         "ordinal": 6,
         "type_info": "Bool"
+      },
+      {
+        "name": "network_name",
+        "ordinal": 7,
+        "type_info": "Text"
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       true,
@@ -49,8 +54,9 @@
       true,
       true,
       true,
-      false
+      false,
+      true
     ]
   },
-  "hash": "a08411d32020741099c862074eade83c4ed8fe68a843facf471c39756d86d33c"
+  "hash": "b7d240224ae79a3febbab1627df36479ca639b7c5b811706883c588105d9aac4"
 }

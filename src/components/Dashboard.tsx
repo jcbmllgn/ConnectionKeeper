@@ -50,6 +50,14 @@ export default function Dashboard() {
     setCustomStartDate(start.toISOString().slice(0, 16));
   };
 
+  const { data: currentNetwork } = useQuery({
+    queryKey: ["currentNetwork"],
+    queryFn: async () => {
+      return await invoke<string>("get_current_wifi_network_name");
+    },
+    refetchInterval: 10000, // Check network every 10 seconds
+  });
+
   const { data: currentStatus, isLoading } = useQuery({
     queryKey: ["currentStatus"],
     queryFn: async () => {
@@ -107,6 +115,22 @@ export default function Dashboard() {
     refetchInterval: 30000, // Refresh every 30 seconds
     enabled: filterType === 'preset' || (!!customStartDate && !!customEndDate),
   });
+
+  // Handle network changes - refresh data when network switches
+  const [previousNetwork, setPreviousNetwork] = useState<string | null>(null);
+  
+  useEffect(() => {
+    if (currentNetwork && previousNetwork && currentNetwork !== previousNetwork) {
+      console.log(`Network changed from ${previousNetwork} to ${currentNetwork}`);
+      // Refresh all data queries when network changes
+      queryClient.invalidateQueries({ queryKey: ["recentMetrics"] });
+      queryClient.invalidateQueries({ queryKey: ["uptimeStats"] });
+      queryClient.invalidateQueries({ queryKey: ["currentStatus"] });
+    }
+    if (currentNetwork) {
+      setPreviousNetwork(currentNetwork);
+    }
+  }, [currentNetwork, previousNetwork, queryClient]);
 
   // Update countdown every second
   useEffect(() => {
@@ -177,7 +201,12 @@ export default function Dashboard() {
     <div className="p-6">
       <div className="mb-6">
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-black">ConnectionKeeper</h2>
+          <div className="flex flex-col">
+            <h2 className="text-lg font-semibold text-black">ConnectionKeeper</h2>
+            <p className="text-sm text-gray-600">
+              Network: <span className="font-medium text-black">{currentNetwork || "Detecting..."}</span>
+            </p>
+          </div>
           
           {/* Filter Type Toggle */}
           <div className="flex items-center bg-white border-2 border-black rounded-lg overflow-hidden">
