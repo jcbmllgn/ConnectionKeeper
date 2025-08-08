@@ -200,7 +200,7 @@ export default function Dashboard() {
         </button>
         {!isRunningSpeedTest && (
           <div className="text-gray-600">
-            Next automatic test: <span className="text-black font-mono">{countdown}</span>
+            Next automatic test: <span className="text-black font-bold">{countdown}</span>
           </div>
         )}
         {isRunningSpeedTest && (

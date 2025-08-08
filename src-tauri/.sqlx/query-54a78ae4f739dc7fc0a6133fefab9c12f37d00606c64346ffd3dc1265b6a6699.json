@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, timestamp, ping_ms, download_mbps, upload_mbps, packet_loss, is_online \n         FROM metrics \n         ORDER BY timestamp DESC \n         LIMIT 1000",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "timestamp",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "ping_ms",
+        "ordinal": 2,
+        "type_info": "Float"
+      },
+      {
+        "name": "download_mbps",
+        "ordinal": 3,
+        "type_info": "Float"
+      },
+      {
+        "name": "upload_mbps",
+        "ordinal": 4,
+        "type_info": "Float"
+      },
+      {
+        "name": "packet_loss",
+        "ordinal": 5,
+        "type_info": "Float"
+      },
+      {
+        "name": "is_online",
+        "ordinal": 6,
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "54a78ae4f739dc7fc0a6133fefab9c12f37d00606c64346ffd3dc1265b6a6699"
+}

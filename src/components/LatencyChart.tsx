@@ -68,18 +68,23 @@ export default function LatencyChart({ data }: LatencyChartProps) {
         <XAxis 
           dataKey="time" 
           stroke="#000000" 
-          tick={{ fontSize: 12 }}
+          tick={{ fontSize: 12, fontFamily: 'SF Mono, Monaco, Menlo, Consolas, monospace' }}
           interval="preserveStartEnd"
           minTickGap={30}
         />
         <YAxis 
           stroke="#000000" 
-          tick={{ fontSize: 12 }}
+          tick={{ fontSize: 12, fontFamily: 'SF Mono, Monaco, Menlo, Consolas, monospace' }}
           domain={['dataMin - 5', 'dataMax + 5']}
         />
         <Tooltip 
-          contentStyle={{ backgroundColor: "#ffffff", border: "2px solid #000000", borderRadius: "8px" }}
-          labelStyle={{ color: "#000000" }}
+          contentStyle={{ 
+            backgroundColor: "#ffffff", 
+            border: "2px solid #000000", 
+            borderRadius: "8px",
+            fontFamily: 'SF Mono, Monaco, Menlo, Consolas, monospace'
+          }}
+          labelStyle={{ color: "#000000", fontFamily: 'SF Mono, Monaco, Menlo, Consolas, monospace' }}
           formatter={(value: number) => [`${value?.toFixed(1)} ms`, "Latency"]}
           labelFormatter={(label, payload) => {
             if (payload && payload[0]) {

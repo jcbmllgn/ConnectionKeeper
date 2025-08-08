@@ -11,6 +11,10 @@ export default {
         'latency': '#689F38',
         'download': '#E65100',
         'upload': '#BF8C00',
+      },
+      fontFamily: {
+        'sans': ['SF Mono', 'Monaco', 'Menlo', 'Consolas', 'monospace'],
+        'mono': ['SF Mono', 'Monaco', 'Menlo', 'Consolas', 'monospace'],
       }
     }
   },

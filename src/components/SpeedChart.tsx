@@ -28,11 +28,23 @@ export default function SpeedChart({ data }: SpeedChartProps) {
     <ResponsiveContainer width="100%" height={300}>
       <LineChart data={chartData}>
         <CartesianGrid strokeDasharray="3 3" stroke="#000000" />
-        <XAxis dataKey="time" stroke="#000000" />
-        <YAxis stroke="#000000" />
+        <XAxis 
+          dataKey="time" 
+          stroke="#000000" 
+          tick={{ fontSize: 12, fontFamily: 'SF Mono, Monaco, Menlo, Consolas, monospace' }}
+        />
+        <YAxis 
+          stroke="#000000" 
+          tick={{ fontSize: 12, fontFamily: 'SF Mono, Monaco, Menlo, Consolas, monospace' }}
+        />
         <Tooltip 
-          contentStyle={{ backgroundColor: "#ffffff", border: "2px solid #000000", borderRadius: "8px" }}
-          labelStyle={{ color: "#000000" }}
+          contentStyle={{ 
+            backgroundColor: "#ffffff", 
+            border: "2px solid #000000", 
+            borderRadius: "8px",
+            fontFamily: 'SF Mono, Monaco, Menlo, Consolas, monospace'
+          }}
+          labelStyle={{ color: "#000000", fontFamily: 'SF Mono, Monaco, Menlo, Consolas, monospace' }}
           formatter={(value: number) => value?.toFixed(1)}
         />
         <Legend />
