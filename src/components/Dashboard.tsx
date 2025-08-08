@@ -5,6 +5,7 @@ import SpeedChart from "./SpeedChart";
 import LatencyChart from "./LatencyChart";
 import StatusCard from "./StatusCard";
 import { Wifi, WifiOff, Download, Upload, Activity, Clock } from "lucide-react";
+import { METRIC_COLORS, getStatusColor } from "../utils/colors";
 
 interface Metric {
   id?: number;
@@ -121,7 +122,7 @@ export default function Dashboard() {
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-screen">
-        <div className="text-xl">Loading connection data...</div>
+        <div className="text-xl text-black">Loading connection data...</div>
       </div>
     );
   }
@@ -129,16 +130,16 @@ export default function Dashboard() {
   return (
     <div className="p-6">
       <div className="mb-8">
-        <h1 className="text-3xl font-bold mb-2">ConnectionKeeper</h1>
-        <p className="text-gray-400">Monitor your internet connection performance</p>
+        <h1 className="text-3xl font-bold mb-2 text-black">ConnectionKeeper</h1>
+        <p className="text-gray-600">Monitor your internet connection performance</p>
       </div>
 
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Time Range</h2>
+        <h2 className="text-lg font-semibold text-black">Time Range</h2>
         <select
           value={selectedTimeRange}
           onChange={(e) => setSelectedTimeRange(Number(e.target.value))}
-          className="px-3 py-2 bg-gray-800 border border-gray-600 rounded-lg text-white"
+          className="px-3 py-2 bg-white border-2 border-black rounded-lg text-black"
         >
           {TIME_RANGES.map((range) => (
             <option key={range.hours} value={range.hours}>
@@ -152,35 +153,35 @@ export default function Dashboard() {
         <StatusCard
           title="Status"
           value={currentStatus?.is_online ? "Online" : "Offline"}
-          icon={currentStatus?.is_online ? <Wifi className="text-green-500" /> : <WifiOff className="text-red-500" />}
+          icon={currentStatus?.is_online ? <Wifi style={{color: METRIC_COLORS.status.online}} /> : <WifiOff style={{color: METRIC_COLORS.status.offline}} />}
           color={currentStatus?.is_online ? "green" : "red"}
         />
         
         <StatusCard
           title="Uptime"
           value={uptimeStats ? `${uptimeStats.uptime_percentage.toFixed(1)}%` : "N/A"}
-          icon={<Clock className="text-emerald-500" />}
+          icon={<Clock style={{color: METRIC_COLORS.uptime}} />}
           color="emerald"
         />
         
         <StatusCard
           title="Latency"
           value={currentStatus?.ping_ms ? `${currentStatus.ping_ms.toFixed(1)} ms` : "N/A"}
-          icon={<Activity className="text-blue-500" />}
+          icon={<Activity style={{color: METRIC_COLORS.latency}} />}
           color="blue"
         />
         
         <StatusCard
           title="Download"
           value={getLatestDownload()}
-          icon={<Download className="text-purple-500" />}
+          icon={<Download style={{color: METRIC_COLORS.download}} />}
           color="purple"
         />
         
         <StatusCard
           title="Upload"
           value={getLatestUpload()}
-          icon={<Upload className="text-orange-500" />}
+          icon={<Upload style={{color: METRIC_COLORS.upload}} />}
           color="orange"
         />
       </div>
@@ -189,35 +190,35 @@ export default function Dashboard() {
         <button
           onClick={handleSpeedTest}
           disabled={isRunningSpeedTest}
-          className={`px-4 py-2 rounded-lg transition-colors ${
+          className={`px-4 py-2 rounded-lg border-2 border-black transition-colors ${
             isRunningSpeedTest
-              ? "bg-orange-600 cursor-not-allowed"
-              : "bg-blue-600 hover:bg-blue-700"
+              ? "bg-gray-300 cursor-not-allowed text-black"
+              : "bg-black text-white hover:bg-gray-800"
           }`}
         >
           {isRunningSpeedTest ? "Running Speed Test..." : "Run Speed Test"}
         </button>
         {!isRunningSpeedTest && (
-          <div className="text-gray-400">
-            Next automatic test: <span className="text-white font-mono">{countdown}</span>
+          <div className="text-gray-600">
+            Next automatic test: <span className="text-black font-mono">{countdown}</span>
           </div>
         )}
         {isRunningSpeedTest && (
-          <div className="flex items-center gap-2 text-orange-400">
-            <div className="w-4 h-4 border-2 border-orange-400 border-t-transparent rounded-full animate-spin"></div>
+          <div className="flex items-center gap-2 text-gray-700">
+            <div className="w-4 h-4 border-2 border-gray-700 border-t-transparent rounded-full animate-spin"></div>
             <span>Testing connection speed...</span>
           </div>
         )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-gray-800 rounded-lg p-6">
-          <h2 className="text-xl font-semibold mb-4">Speed History</h2>
+        <div className="bg-white border-2 border-black rounded-lg p-6">
+          <h2 className="text-xl font-semibold mb-4 text-black">Speed History</h2>
           <SpeedChart data={recentMetrics || []} />
         </div>
         
-        <div className="bg-gray-800 rounded-lg p-6">
-          <h2 className="text-xl font-semibold mb-4">Latency History</h2>
+        <div className="bg-white border-2 border-black rounded-lg p-6">
+          <h2 className="text-xl font-semibold mb-4 text-black">Latency History</h2>
           <LatencyChart data={recentMetrics || []} />
         </div>
       </div>

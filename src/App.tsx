@@ -8,7 +8,7 @@ const queryClient = new QueryClient();
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <div className="min-h-screen bg-gray-900 text-white">
+      <div className="min-h-screen bg-white text-black border-t-2 border-black">
         <Dashboard />
       </div>
     </QueryClientProvider>
