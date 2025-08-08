@@ -1,8 +1,11 @@
 [package]
-name = "tauri-app"
-version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
+name = "connection-keeper"
+version = "1.0.0"
+description = "A desktop application for monitoring internet connection performance built with Tauri and React"
+authors = ["Jacob"]
+license = "Apache-2.0"
+repository = "https://github.com/jcbmllgn/ConnectionKeeper"
+homepage = "https://github.com/jcbmllgn/ConnectionKeeper"
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

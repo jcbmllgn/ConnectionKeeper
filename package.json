@@ -1,7 +1,14 @@
 {
-  "name": "tauri-app",
+  "name": "connection-keeper",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
+  "description": "A desktop application for monitoring internet connection performance",
+  "author": "Jacob",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jcbmllgn/ConnectionKeeper.git"
+  },
+  "homepage": "https://github.com/jcbmllgn/ConnectionKeeper",
   "type": "module",
   "scripts": {
     "dev": "vite",

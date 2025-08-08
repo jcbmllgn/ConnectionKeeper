@@ -54,3 +54,8 @@ struct Metric {
 
 ## Git
 - don't use emojis in commit messages
+
+## Releases
+- GitHub Actions automatically builds cross-platform releases when you push a tag (`git tag v1.0.0 && git push origin v1.0.0`)
+- Creates `.dmg` (macOS), `.exe` (Windows), and `.AppImage` (Linux) installers
+- Releases are drafted automatically and need manual publishing from GitHub UI
