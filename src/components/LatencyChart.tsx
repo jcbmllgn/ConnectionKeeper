@@ -1,5 +1,5 @@
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
-import { format } from "date-fns";
+import { format, differenceInHours } from "date-fns";
 import { useMemo } from "react";
 import { METRIC_COLORS } from "../utils/colors";
 
@@ -13,32 +13,91 @@ interface LatencyChartProps {
 }
 
 export default function LatencyChart({ data }: LatencyChartProps) {
-  const chartData = useMemo(() => {
-    return data
-      .filter(d => d.ping_ms)
+  const { chartData, maxTicks } = useMemo(() => {
+    const filteredData = data.filter(d => d.ping_ms);
+    
+    if (filteredData.length === 0) return { chartData: [], maxTicks: 8 };
+    
+    // Calculate time range to determine sampling rate
+    const firstTimestamp = new Date(filteredData[0].timestamp);
+    const lastTimestamp = new Date(filteredData[filteredData.length - 1].timestamp);
+    const hoursRange = differenceInHours(lastTimestamp, firstTimestamp);
+    
+    // Intelligent sampling based on time range
+    let samplingRate = 1;
+    let timeFormat = "HH:mm";
+    let maxTicks = 8;
+    
+    if (hoursRange <= 1) {
+      samplingRate = 1; // Show all data for 1 hour
+      timeFormat = "HH:mm";
+      maxTicks = 6;
+    } else if (hoursRange <= 6) {
+      samplingRate = 2; // Every 2nd point for 6 hours
+      timeFormat = "HH:mm";
+      maxTicks = 6;
+    } else if (hoursRange <= 24) {
+      samplingRate = 5; // Every 5th point for 24 hours
+      timeFormat = "HH:mm";
+      maxTicks = 8;
+    } else if (hoursRange <= 168) {
+      samplingRate = 30; // Every 30th point for 7 days
+      timeFormat = "MMM dd";
+      maxTicks = 7;
+    } else {
+      samplingRate = 120; // Every 120th point for 30+ days
+      timeFormat = "MMM dd";
+      maxTicks = 10;
+    }
+    
+    const processedData = filteredData
+      .filter((_, index) => index % samplingRate === 0)
       .map(d => ({
-        time: format(new Date(d.timestamp), "HH:mm"),
+        time: format(new Date(d.timestamp), timeFormat),
         latency: d.ping_ms,
+        fullTimestamp: d.timestamp,
       }));
+    
+    return { chartData: processedData, maxTicks };
   }, [data]);
 
   return (
     <ResponsiveContainer width="100%" height={300}>
       <LineChart data={chartData}>
         <CartesianGrid strokeDasharray="3 3" stroke="#000000" />
-        <XAxis dataKey="time" stroke="#000000" />
-        <YAxis stroke="#000000" />
+        <XAxis 
+          dataKey="time" 
+          stroke="#000000" 
+          tick={{ fontSize: 12 }}
+          interval="preserveStartEnd"
+          minTickGap={30}
+        />
+        <YAxis 
+          stroke="#000000" 
+          tick={{ fontSize: 12 }}
+          domain={['dataMin - 5', 'dataMax + 5']}
+        />
         <Tooltip 
           contentStyle={{ backgroundColor: "#ffffff", border: "2px solid #000000", borderRadius: "8px" }}
           labelStyle={{ color: "#000000" }}
-          formatter={(value: number) => value?.toFixed(1)}
+          formatter={(value: number) => [`${value?.toFixed(1)} ms`, "Latency"]}
+          labelFormatter={(label, payload) => {
+            if (payload && payload[0]) {
+              const fullTime = payload[0].payload?.fullTimestamp;
+              if (fullTime) {
+                return format(new Date(fullTime), "MMM dd, yyyy HH:mm:ss");
+              }
+            }
+            return label;
+          }}
         />
         <Line 
           type="monotone" 
           dataKey="latency" 
           stroke={METRIC_COLORS.latency} 
           name="Latency (ms)"
-          strokeWidth={3}
+          strokeWidth={2}
+          dot={false}
           isAnimationActive={false}
         />
       </LineChart>
