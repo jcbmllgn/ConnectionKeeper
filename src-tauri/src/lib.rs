@@ -89,6 +89,36 @@ async fn get_metrics_from_db(pool: &SqlitePool, hours: i64) -> Result<Vec<Metric
     Ok(metrics)
 }
 
+async fn get_metrics_by_range(pool: &SqlitePool, start: DateTime<Utc>, end: DateTime<Utc>) -> Result<Vec<Metric>, sqlx::Error> {
+    let start_timestamp = start.timestamp();
+    let end_timestamp = end.timestamp();
+    
+    let rows = sqlx::query!(
+        "SELECT id, timestamp, ping_ms, download_mbps, upload_mbps, packet_loss, is_online 
+         FROM metrics 
+         WHERE timestamp >= ? AND timestamp <= ? 
+         ORDER BY timestamp ASC",
+        start_timestamp,
+        end_timestamp
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let metrics = rows.into_iter().map(|row| {
+        Metric {
+            id: row.id,
+            timestamp: DateTime::from_timestamp(row.timestamp, 0).unwrap_or(Utc::now()),
+            ping_ms: row.ping_ms,
+            download_mbps: row.download_mbps,
+            upload_mbps: row.upload_mbps,
+            packet_loss: row.packet_loss,
+            is_online: row.is_online,
+        }
+    }).collect();
+
+    Ok(metrics)
+}
+
 async fn load_recent_cache(pool: &SqlitePool) -> Result<VecDeque<Metric>, sqlx::Error> {
     let rows = sqlx::query!(
         "SELECT id, timestamp, ping_ms, download_mbps, upload_mbps, packet_loss, is_online 
@@ -244,6 +274,52 @@ async fn get_recent_metrics(hours: i64, state: State<'_, AppState>) -> Result<Ve
 }
 
 #[tauri::command]
+async fn get_metrics_by_date_range(
+    start_iso: String,
+    end_iso: String,
+    state: State<'_, AppState>
+) -> Result<Vec<Metric>, String> {
+    // Parse ISO strings to DateTime<Utc>
+    let start = DateTime::parse_from_rfc3339(&start_iso)
+        .map_err(|e| format!("Invalid start date format: {}", e))?
+        .with_timezone(&Utc);
+    
+    let end = DateTime::parse_from_rfc3339(&end_iso)
+        .map_err(|e| format!("Invalid end date format: {}", e))?
+        .with_timezone(&Utc);
+    
+    // Validate date range
+    if start >= end {
+        return Err("Start date must be before end date".to_string());
+    }
+    
+    let duration = end - start;
+    if duration > chrono::Duration::days(365) {
+        return Err("Date range cannot exceed 365 days".to_string());
+    }
+    
+    // For recent ranges within 24 hours, try cache first
+    let now = Utc::now();
+    if start > now - chrono::Duration::hours(24) {
+        let cache = state.metrics_cache.lock().await;
+        let cached_metrics: Vec<Metric> = cache
+            .iter()
+            .filter(|m| m.timestamp >= start && m.timestamp <= end)
+            .cloned()
+            .collect();
+        
+        // If we have enough data in cache, return it
+        if !cached_metrics.is_empty() || cache.len() >= 1000 {
+            return Ok(cached_metrics);
+        }
+    }
+    
+    // Fall back to database
+    get_metrics_by_range(&state.db_pool, start, end).await
+        .map_err(|e| format!("Database error: {}", e))
+}
+
+#[tauri::command]
 async fn get_current_status(state: State<'_, AppState>) -> Result<Metric, String> {
     let cache = state.metrics_cache.lock().await;
     
@@ -296,6 +372,39 @@ pub struct UptimeStats {
 async fn get_uptime_stats(hours: i64, state: State<'_, AppState>) -> Result<UptimeStats, String> {
     // Get all metrics in time range
     let all_metrics = get_recent_metrics(hours, state).await?;
+    
+    // Filter for ping metrics only
+    let ping_metrics: Vec<&Metric> = all_metrics
+        .iter()
+        .filter(|m| m.ping_ms.is_some())
+        .collect();
+    
+    let total_checks = ping_metrics.len();
+    let successful_checks = ping_metrics.iter().filter(|m| m.is_online).count();
+    let failed_checks = total_checks - successful_checks;
+    
+    let uptime_percentage = if total_checks > 0 {
+        (successful_checks as f64 / total_checks as f64) * 100.0
+    } else {
+        0.0
+    };
+    
+    Ok(UptimeStats {
+        uptime_percentage,
+        total_checks,
+        successful_checks,
+        failed_checks,
+    })
+}
+
+#[tauri::command]
+async fn get_uptime_stats_by_range(
+    start_iso: String,
+    end_iso: String,
+    state: State<'_, AppState>
+) -> Result<UptimeStats, String> {
+    // Get all metrics in date range
+    let all_metrics = get_metrics_by_date_range(start_iso, end_iso, state).await?;
     
     // Filter for ping metrics only
     let ping_metrics: Vec<&Metric> = all_metrics
@@ -423,7 +532,9 @@ pub fn run() {
             get_current_status,
             trigger_speed_test,
             get_next_speed_test_time,
-            get_uptime_stats
+            get_uptime_stats,
+            get_metrics_by_date_range,
+            get_uptime_stats_by_range
         ])
         .setup(|app| {
             tauri::async_runtime::block_on(async {

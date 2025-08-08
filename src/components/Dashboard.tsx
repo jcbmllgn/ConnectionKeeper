@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import SpeedChart from "./SpeedChart";
 import LatencyChart from "./LatencyChart";
 import StatusCard from "./StatusCard";
@@ -28,13 +28,27 @@ const TIME_RANGES = [
   { label: "Last Hour", hours: 1 },
   { label: "Last 24 Hours", hours: 24 },
   { label: "Last 7 Days", hours: 168 },
-  { label: "Last 30 Days", hours: 720 },
+  { label: "Last 31 Days", hours: 744 },
 ];
 
+type FilterType = 'preset' | 'custom';
+
 export default function Dashboard() {
+  const queryClient = useQueryClient();
   const [countdown, setCountdown] = useState<string>("Loading...");
   const [selectedTimeRange, setSelectedTimeRange] = useState(24); // Default to 24 hours
   const [isRunningSpeedTest, setIsRunningSpeedTest] = useState(false);
+  const [filterType, setFilterType] = useState<FilterType>('preset');
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
+
+  // Initialize custom dates to last 24 hours when first switched to custom mode
+  const initializeCustomDates = () => {
+    const now = new Date();
+    const start = new Date(now.getTime() - 24 * 60 * 60 * 1000); // 24 hours ago
+    setCustomEndDate(now.toISOString().slice(0, 16)); // datetime-local format
+    setCustomStartDate(start.toISOString().slice(0, 16));
+  };
 
   const { data: currentStatus, isLoading } = useQuery({
     queryKey: ["currentStatus"],
@@ -45,11 +59,24 @@ export default function Dashboard() {
   });
 
   const { data: recentMetrics } = useQuery({
-    queryKey: ["recentMetrics", selectedTimeRange],
+    queryKey: ["recentMetrics", filterType, selectedTimeRange, customStartDate, customEndDate],
     queryFn: async () => {
-      return await invoke<Metric[]>("get_recent_metrics", { hours: selectedTimeRange });
+      if (filterType === 'preset') {
+        return await invoke<Metric[]>("get_recent_metrics", { hours: selectedTimeRange });
+      } else {
+        if (!customStartDate || !customEndDate) {
+          return [];
+        }
+        const startIso = new Date(customStartDate).toISOString();
+        const endIso = new Date(customEndDate).toISOString();
+        return await invoke<Metric[]>("get_metrics_by_date_range", { 
+          start_iso: startIso, 
+          end_iso: endIso 
+        });
+      }
     },
     refetchInterval: 30000, // Refresh every 30 seconds
+    enabled: filterType === 'preset' || (!!customStartDate && !!customEndDate),
   });
 
   const { data: nextSpeedTest } = useQuery({
@@ -61,11 +88,24 @@ export default function Dashboard() {
   });
 
   const { data: uptimeStats } = useQuery({
-    queryKey: ["uptimeStats", selectedTimeRange],
+    queryKey: ["uptimeStats", filterType, selectedTimeRange, customStartDate, customEndDate],
     queryFn: async () => {
-      return await invoke<UptimeStats>("get_uptime_stats", { hours: selectedTimeRange });
+      if (filterType === 'preset') {
+        return await invoke<UptimeStats>("get_uptime_stats", { hours: selectedTimeRange });
+      } else {
+        if (!customStartDate || !customEndDate) {
+          return null;
+        }
+        const startIso = new Date(customStartDate).toISOString();
+        const endIso = new Date(customEndDate).toISOString();
+        return await invoke<UptimeStats>("get_uptime_stats_by_range", { 
+          start_iso: startIso, 
+          end_iso: endIso 
+        });
+      }
     },
     refetchInterval: 30000, // Refresh every 30 seconds
+    enabled: filterType === 'preset' || (!!customStartDate && !!customEndDate),
   });
 
   // Update countdown every second
@@ -101,6 +141,10 @@ export default function Dashboard() {
       console.log("Speed test result:", result);
       // Simulate test duration (since our backend returns immediately)
       await new Promise(resolve => setTimeout(resolve, 3000)); // 3 second delay
+      
+      // Force refresh of data after successful speed test
+      await queryClient.invalidateQueries({ queryKey: ["recentMetrics"] });
+      await queryClient.invalidateQueries({ queryKey: ["currentStatus"] });
     } catch (error) {
       console.error("Speed test failed:", error);
     } finally {
@@ -109,12 +153,14 @@ export default function Dashboard() {
   };
 
   const getLatestDownload = () => {
-    const speedMetric = recentMetrics?.find(m => m.download_mbps !== null && m.download_mbps !== undefined);
+    const metrics = recentMetrics || [];
+    const speedMetric = metrics.find(m => m.download_mbps !== null && m.download_mbps !== undefined);
     return speedMetric ? `${speedMetric.download_mbps!.toFixed(1)} Mbps` : "N/A";
   };
 
   const getLatestUpload = () => {
-    const speedMetric = recentMetrics?.find(m => m.upload_mbps !== null && m.upload_mbps !== undefined);
+    const metrics = recentMetrics || [];
+    const speedMetric = metrics.find(m => m.upload_mbps !== null && m.upload_mbps !== undefined);
     return speedMetric ? `${speedMetric.upload_mbps!.toFixed(1)} Mbps` : "N/A";
   };
 
@@ -129,24 +175,77 @@ export default function Dashboard() {
 
   return (
     <div className="p-6">
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold mb-2 text-black">ConnectionKeeper</h1>
-        <p className="text-gray-600">Monitor your internet connection performance</p>
-      </div>
+      <div className="mb-6">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-lg font-semibold text-black">ConnectionKeeper</h2>
+          
+          {/* Filter Type Toggle */}
+          <div className="flex items-center bg-white border-2 border-black rounded-lg overflow-hidden">
+            <button
+              onClick={() => setFilterType('preset')}
+              className={`px-4 py-2 text-sm font-medium transition-colors ${
+                filterType === 'preset'
+                  ? 'bg-black text-white'
+                  : 'bg-white text-black hover:bg-gray-100'
+              }`}
+            >
+              Preset
+            </button>
+            <button
+              onClick={() => {
+                setFilterType('custom');
+                if (!customStartDate || !customEndDate) {
+                  initializeCustomDates();
+                }
+              }}
+              className={`px-4 py-2 text-sm font-medium transition-colors ${
+                filterType === 'custom'
+                  ? 'bg-black text-white'
+                  : 'bg-white text-black hover:bg-gray-100'
+              }`}
+            >
+              Custom
+            </button>
+          </div>
+        </div>
 
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-lg font-semibold text-black">Time Range</h2>
-        <select
-          value={selectedTimeRange}
-          onChange={(e) => setSelectedTimeRange(Number(e.target.value))}
-          className="px-3 py-2 bg-white border-2 border-black rounded-lg text-black"
-        >
-          {TIME_RANGES.map((range) => (
-            <option key={range.hours} value={range.hours}>
-              {range.label}
-            </option>
-          ))}
-        </select>
+        {/* Filter Controls */}
+        {filterType === 'preset' ? (
+          <div className="flex justify-end">
+            <select
+              value={selectedTimeRange}
+              onChange={(e) => setSelectedTimeRange(Number(e.target.value))}
+              className="px-3 py-2 bg-white border-2 border-black rounded-lg text-black"
+            >
+              {TIME_RANGES.map((range) => (
+                <option key={range.hours} value={range.hours}>
+                  {range.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <div className="flex flex-col sm:flex-row gap-4 justify-end">
+            <div className="flex flex-col">
+              <label className="text-sm font-medium text-black mb-1">From</label>
+              <input
+                type="datetime-local"
+                value={customStartDate}
+                onChange={(e) => setCustomStartDate(e.target.value)}
+                className="px-3 py-2 bg-white border-2 border-black rounded-lg text-black"
+              />
+            </div>
+            <div className="flex flex-col">
+              <label className="text-sm font-medium text-black mb-1">To</label>
+              <input
+                type="datetime-local"
+                value={customEndDate}
+                onChange={(e) => setCustomEndDate(e.target.value)}
+                className="px-3 py-2 bg-white border-2 border-black rounded-lg text-black"
+              />
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 mb-8">
@@ -200,7 +299,7 @@ export default function Dashboard() {
         </button>
         {!isRunningSpeedTest && (
           <div className="text-gray-600">
-            Next automatic test: <span className="text-black font-bold">{countdown}</span>
+            Next speed test: <span className="text-black font-bold">{countdown}</span>
           </div>
         )}
         {isRunningSpeedTest && (
