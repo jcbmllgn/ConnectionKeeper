@@ -63,7 +63,7 @@ export default function LatencyChart({ data }: LatencyChartProps) {
 
   return (
     <ResponsiveContainer width="100%" height={300}>
-      <LineChart data={chartData}>
+      <LineChart data={chartData} isAnimationActive={false}>
         <CartesianGrid strokeDasharray="3 3" stroke="#000000" />
         <XAxis 
           dataKey="time" 
@@ -71,11 +71,13 @@ export default function LatencyChart({ data }: LatencyChartProps) {
           tick={{ fontSize: 12, fontFamily: 'SF Mono, Monaco, Menlo, Consolas, monospace' }}
           interval="preserveStartEnd"
           minTickGap={30}
+          animationDuration={0}
         />
         <YAxis 
           stroke="#000000" 
           tick={{ fontSize: 12, fontFamily: 'SF Mono, Monaco, Menlo, Consolas, monospace' }}
           domain={['dataMin - 5', 'dataMax + 5']}
+          animationDuration={0}
         />
         <Tooltip 
           contentStyle={{ 

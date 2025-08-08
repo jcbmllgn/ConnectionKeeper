@@ -30,35 +30,59 @@ struct AppState {
 
 // WiFi network detection
 fn get_current_wifi_network() -> Option<String> {
-    // On macOS, we can use the airport utility or networksetup
+    // On macOS, we can use multiple methods
     #[cfg(target_os = "macos")]
     {
-        // Try airport utility first (more reliable)
+        // Method 1: Use system_profiler with simple text parsing (most reliable)
         if let Ok(output) = Command::new("sh")
             .arg("-c")
-            .arg("/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport -I | grep ' SSID:' | cut -d':' -f2 | tr -d ' '")
-            .output() 
+            .arg("system_profiler SPAirPortDataType | grep -A 2 'Current Network Information:' | grep -E '^            [^:]' | head -1 | sed 's/://g' | xargs")
+            .output()
         {
             if output.status.success() {
-                let ssid = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if !ssid.is_empty() && ssid != "SSID:" {
-                    return Some(ssid);
+                let network = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if !network.is_empty() && !network.contains("Network Type") {
+                    println!("Detected WiFi network: {}", network);
+                    return Some(network);
+                }
+            }
+        }
+
+        // Method 2: Try networksetup with multiple interfaces
+        for interface in &["en0", "en1", "en2"] {
+            if let Ok(output) = Command::new("networksetup")
+                .arg("-getairportnetwork")
+                .arg(interface)
+                .output()
+            {
+                if output.status.success() {
+                    let output_str = String::from_utf8_lossy(&output.stdout);
+                    if let Some(network) = output_str.strip_prefix("Current Wi-Fi Network: ") {
+                        let network = network.trim().to_string();
+                        if !network.is_empty() && !network.contains("not associated") {
+                            return Some(network);
+                        }
+                    }
                 }
             }
         }
         
-        // Fallback to networksetup
-        if let Ok(output) = Command::new("networksetup")
-            .arg("-getairportnetwork")
-            .arg("en0") // Primary WiFi interface
+        // Method 3: Use wdutil (the new recommended tool)
+        if let Ok(output) = Command::new("wdutil")
+            .args(&["info"])
             .output()
         {
             if output.status.success() {
                 let output_str = String::from_utf8_lossy(&output.stdout);
-                if let Some(network) = output_str.strip_prefix("Current Wi-Fi Network: ") {
-                    let network = network.trim().to_string();
-                    if !network.is_empty() && !network.contains("not connected") {
-                        return Some(network);
+                // Parse wdutil output for SSID
+                for line in output_str.lines() {
+                    if line.contains("SSID") && !line.contains("BSSID") {
+                        if let Some(ssid_part) = line.split(':').nth(1) {
+                            let ssid = ssid_part.trim().to_string();
+                            if !ssid.is_empty() {
+                                return Some(ssid);
+                            }
+                        }
                     }
                 }
             }

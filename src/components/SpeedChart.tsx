@@ -26,16 +26,18 @@ export default function SpeedChart({ data }: SpeedChartProps) {
 
   return (
     <ResponsiveContainer width="100%" height={300}>
-      <LineChart data={chartData}>
+      <LineChart data={chartData} isAnimationActive={false}>
         <CartesianGrid strokeDasharray="3 3" stroke="#000000" />
         <XAxis 
           dataKey="time" 
           stroke="#000000" 
           tick={{ fontSize: 12, fontFamily: 'SF Mono, Monaco, Menlo, Consolas, monospace' }}
+          animationDuration={0}
         />
         <YAxis 
           stroke="#000000" 
           tick={{ fontSize: 12, fontFamily: 'SF Mono, Monaco, Menlo, Consolas, monospace' }}
+          animationDuration={0}
         />
         <Tooltip 
           contentStyle={{ 

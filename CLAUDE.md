@@ -51,3 +51,6 @@ struct Metric {
 - Run: `npm run tauri:dev` 
 - First build takes 2-3min (Rust compilation), subsequent builds <30s
 - Hot reload works for React, Rust changes require restart
+
+## Git
+- don't use emojis in commit messages
