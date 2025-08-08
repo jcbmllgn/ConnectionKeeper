@@ -54,9 +54,10 @@ export default function LatencyChart({ data }: LatencyChartProps) {
       .filter((_, index) => index % samplingRate === 0)
       .map(d => ({
         time: format(new Date(d.timestamp), timeFormat),
-        latency: d.ping_ms,
+        latency: d.ping_ms || 0, // Ensure we have a valid number
         fullTimestamp: d.timestamp,
-      }));
+      }))
+      .filter(d => d.latency > 0 && d.latency < 10000); // Filter out invalid values
     
     return { chartData: processedData, maxTicks };
   }, [data]);
@@ -76,8 +77,10 @@ export default function LatencyChart({ data }: LatencyChartProps) {
         <YAxis 
           stroke="#000000" 
           tick={{ fontSize: 12, fontFamily: 'SF Mono, Monaco, Menlo, Consolas, monospace' }}
-          domain={['dataMin - 5', 'dataMax + 5']}
+          domain={[0, 'auto']}
           animationDuration={0}
+          tickFormatter={(value) => `${value.toFixed(0)} ms`}
+          label={{ value: 'Latency (ms)', angle: -90, position: 'insideLeft', style: { fontFamily: 'SF Mono, Monaco, Menlo, Consolas, monospace' } }}
         />
         <Tooltip 
           contentStyle={{ 
